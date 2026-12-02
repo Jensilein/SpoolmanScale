@@ -1287,7 +1287,20 @@ void appLoop() {
       ams_popup_pending_id  = -1;
       pick_popup_pending_id = -1;
 
-      if (pick_id > 0 && amsPickHasPending() &&
+      // Only a spool that sat on the pad was taken off it. A tag held to the
+      // reader over an empty pad, or over a few grams beside the spool, is
+      // not a removal: no bay and no shelf question, under the same bar the
+      // automatic weighing uses (02.12.2026, spool 58: asked at 82 g and at
+      // 0 g with the spool in the hand).
+      // Without a settled reading nothing is known, and it asks as before.
+      const bool never_on_pad = loc_weight_valid &&
+          autoWeightPadTooLight(loc_weight_ref, (float)sm_spool_weight);
+      if (never_on_pad) {
+        logSDf("Removal: spool %d never sat on the pad (%.0f g, under %.0f g) - no questions",
+               sm_id, loc_weight_ref, autoWeightPadBar((float)sm_spool_weight));
+        if (pick_id > 0 && amsPickHasPending() && amsPickPendingSpoolId() == pick_id) amsPickDropPending();
+        if (ams_id > 0 && amsHasPending() && amsPendingSpoolId() == ams_id) amsDropPending();
+      } else if (pick_id > 0 && amsPickHasPending() &&
                  amsPickPendingSpoolId() == pick_id) {
         logSDf("AMSPICK: asking after %lums id=%d (weight %.0fg -> %.0fg%s)",
                since, pick_id, loc_weight_ref, scale_weight_g,
