@@ -436,6 +436,12 @@ static unsigned long last_scale_ms = 0;
 static int  loc_popup_pending_id = -1;              // debounced popup: sm_id scheduled, fires after LOC_DEBOUNCE_MS
 static int  ams_popup_pending_id = -1;              // same, for the AMS question; answered first when both are due
 static int  pick_popup_pending_id = -1;             // same, for the AMS bay picker; only one of the three is ever set per backend
+// The most the pad carried while this spool's tag was read or kept by the
+// weight. The removal questions ask only about a spool that sat on the pad;
+// the reference above freezes at the last read, which can come before the
+// spool is set down (02.12.2026, spool 58: read at 11 g, then 556 g).
+static int   pad_peak_id = 0;
+static float pad_peak_g  = 0.0f;
 // After a tag write or the tag view: the removal questions wait this long for
 // fresh weight and reader readings before they may ask (see appLoop()).
 #define TAG_WRITE_QUESTION_HOLD_MS 3000UL
@@ -1230,6 +1236,13 @@ void appLoop() {
   idSpoolTick();
   idSpoolLiftQuestions();
   if (!tag_present && weightSaysSpoolGone()) loc_left_pad = true;
+  if (g_scale_fitted && scale_ready && sm_found && sm_id > 0 && (tag_present || tag_kept_by_weight)) {
+    if (pad_peak_id != sm_id) { pad_peak_id = sm_id; pad_peak_g = scale_weight_g; }
+    else if (scale_weight_g > pad_peak_g) pad_peak_g = scale_weight_g;
+  } else if (!tag_present && !tag_kept_by_weight && loc_popup_pending_id <= 0 &&
+             ams_popup_pending_id <= 0 && pick_popup_pending_id <= 0) {
+    pad_peak_id = 0;   // gone and nothing left to ask: the next placing starts afresh
+  }
   // The bay question is coming: say so the moment the weight leaves the pad,
   // not two seconds later when the page stands.
   if (g_scale_fitted && amsPickHasPending() && amsPickPendingSpoolId() == sm_id &&
@@ -1292,12 +1305,15 @@ void appLoop() {
       // not a removal: no bay and no shelf question, under the same bar the
       // automatic weighing uses (02.12.2026, spool 58: asked at 82 g and at
       // 0 g with the spool in the hand).
-      // Without a settled reading nothing is known, and it asks as before.
-      const bool never_on_pad = loc_weight_valid &&
-          autoWeightPadTooLight(loc_weight_ref, (float)sm_spool_weight);
+      // Judged by the most the pad carried for this spool; without a
+      // reading for it nothing is known, and it asks as before.
+      const bool never_on_pad = pad_peak_id == sm_id &&
+          autoWeightPadTooLight(pad_peak_g, (float)sm_spool_weight);
+      const float peak_g = pad_peak_g;
+      pad_peak_id = 0;   // the next placing of this spool starts afresh
       if (never_on_pad) {
-        logSDf("Removal: spool %d never sat on the pad (%.0f g, under %.0f g) - no questions",
-               sm_id, loc_weight_ref, autoWeightPadBar((float)sm_spool_weight));
+        logSDf("Removal: spool %d never sat on the pad (at most %.0f g, under %.0f g) - no questions",
+               sm_id, peak_g, autoWeightPadBar((float)sm_spool_weight));
         if (pick_id > 0 && amsPickHasPending() && amsPickPendingSpoolId() == pick_id) amsPickDropPending();
         if (ams_id > 0 && amsHasPending() && amsPendingSpoolId() == ams_id) amsDropPending();
       } else if (pick_id > 0 && amsPickHasPending() &&
